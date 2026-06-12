@@ -1,0 +1,63 @@
+pipeline {
+    agent any
+    
+    environment {
+        SONAR_SCANNER_HOME = tool 'SonarQubeScanner'
+        REGISTRY_AUTH      = 'credentials-id-aws-ecr'
+        IMAGE_NAME         = 'projeto-avante-api'
+  IMAGE_TAG          = "${env.BUILD_NUMBER}"
+    }
+    
+    stages {
+        stage('Checkout & Compile') {
+            steps {
+                echo 'Clonando o repositório e compilando o projeto Java...'
+                sh './mvnw clean package -DskipTests'
+            }
+        }
+        
+        stage('Unit Tests') {
+            steps {
+                echo 'Executando testes unitários...'
+                sh './mvnw test'
+            }
+        }
+        
+        stage('SonarQube Quality Gate') {
+            steps {
+                echo 'Iniciando análise estática de código...'
+                withSonarQubeEnv('MySonarServer') {
+                    sh "${SONAR_SCANNER_HOME}/bin/sonar-scanner -Dsonar.projectKey=avante-api -Dsonar.sources=src/main/java"
+                }
+                timeout(time: 10, unit: 'MINUTES') {
+                    waitForQualityGate abortPipeline: true
+                }
+            }
+        }
+        
+        stage('Build Docker Image') {
+            steps {
+                echo 'Construindo imagem Docker...'
+                sh "docker build -t ${IMAGE_NAME}:${IMAGE_TAG} ."
+            }
+        }
+
+        stage('Deploy to Kubernetes via Rancher/Codefresh') {
+            steps {
+                echo 'Atualizando manifestos e disparando o deploy no cluster...'
+                // Aqui entraria o comando de CLI do Codefresh, Rancher ou kubectl
+                sh "kubectl set image deployment/avante-api-deploy avante-api=${IMAGE_NAME}:${IMAGE_TAG} --record"
+            }
+        }
+    }
+    
+    post {
+        always {
+            echo 'Limpando o workspace...'
+            cleanWs()
+        }
+        failure {
+            echo 'Pipeline falhou. Notificando equipe de QA e Devs no Jira/Slack...'
+        }
+    }
+}
